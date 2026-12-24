@@ -522,7 +522,7 @@ async function sendResultList(message, query, items) {
   const rows = items.filter(isTrackItem).map((item) => ({
     title: item.name,
     description: item.artists.join(", ") || "track",
-    id: ui.cmd("spotdl", item.url),
+    id: ui.cmd("spotdl", "audio", item.url, "|", item.name),
   }));
 
   const sections = [];
@@ -635,7 +635,12 @@ Module(
     let track = null;
 
     if (action === "download" || action === "audio" || action === "file") {
-      trackUrl = trackUrlFrom(value) || (isSpotifyTrackUrl(value) ? value : null);
+      // a search row sends "<url> | <title>" so the link note can name the song
+      const [rawTarget, ...nameParts] = value.split("|");
+      const target = rawTarget.trim();
+      const givenName = nameParts.join("|").trim();
+
+      trackUrl = trackUrlFrom(target) || (isSpotifyTrackUrl(target) ? target : null);
 
       if (!trackUrl || !isSpotifyTrackUrl(trackUrl)) {
         throw new UserError(
@@ -648,7 +653,7 @@ Module(
         return await sendDownloadButton(message, trackUrl, null);
       }
 
-      track = { name: "Spotify track", artists: [], url: trackUrl };
+      track = { name: givenName || "Spotify track", artists: [], url: trackUrl };
     } else if (action === "play") {
       if (!value) {
         throw new UserError("Add a search phrase: .spotdl play Lean On");
@@ -681,12 +686,16 @@ Module(
       } catch (_) {}
 
       const extension = extensionFor(audio.mime);
+      const credit = track.artists.length ? `${track.name} — ${track.artists.join(", ")}` : track.name;
+      const named = track.name && track.name !== "Spotify track";
+      // audio messages carry no caption, so the link rides along in the message after it
+      const linkNote = named ? `_${credit}_\n${trackUrl}` : trackUrl;
 
       if (action === "file") {
         await message.sendReply(audio.buffer, "document", {
           fileName: `${track.name}.${extension}`,
           mimetype: audio.mime,
-          caption: `_*${track.name}*_`,
+          caption: linkNote,
         });
       } else {
         await message.sendReply(audio.buffer, "audio", {
@@ -694,10 +703,7 @@ Module(
           mimetype: audio.mime,
           fileName: `${track.name}.${extension}`,
         });
-      }
-
-      if (track.artists.length) {
-        await message.send(`_${track.name} — ${track.artists.join(", ")}_`);
+        await message.send(linkNote);
       }
     } catch (e) {
       try {
