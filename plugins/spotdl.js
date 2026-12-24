@@ -272,8 +272,8 @@ const searchSpotify = async (query) => {
   const variables = {
     searchTerm: query.trim(),
     offset: 0,
-    limit: 5,
-    numberOfTopResults: 5,
+    limit: 10,
+    numberOfTopResults: 10,
     includeAudiobooks: false,
     includeArtistHasConcertsField: false,
     includePreReleases: false,
@@ -351,7 +351,7 @@ const searchSpotify = async (query) => {
   const seen = new Set();
 
   const push = (node) => {
-    if (items.length >= 5) return;
+    if (items.length >= 10) return;
 
     const item = normalize(node?.item || node);
     if (item && !seen.has(item.uri)) {
@@ -488,7 +488,8 @@ const HELP =
   "*Spotify tools*\n" +
   ".spotdl search <query> — find Spotify tracks and other items\n" +
   ".spotdl play <query> — download/send the first matching track\n" +
-  ".spotdl download <track URL> — download/send a Spotify track";
+  ".spotdl download <track URL> — download/send a Spotify track\n" +
+  ".spotdl <link> — same as download, no verb needed";
 
 // a tap comes back as command text, so every id below is typeable by hand too
 const isTrackItem = (item) => /\/track\//.test(item.url || "");
@@ -521,7 +522,7 @@ async function sendResultList(message, query, items) {
   const rows = items.filter(isTrackItem).map((item) => ({
     title: item.name,
     description: item.artists.join(", ") || "track",
-    id: ui.cmd("spotdl", "audio", item.url),
+    id: ui.cmd("spotdl", item.url),
   }));
 
   const sections = [];
@@ -547,16 +548,15 @@ async function sendResultList(message, query, items) {
   });
 }
 
-async function sendTrackButtons(message, trackUrl, name) {
+// every route to a track ends here: a pasted link, a picked result, or "download"
+async function sendDownloadButton(message, trackUrl, name) {
   return await message.sendButtons({
     header: "Spotify",
-    body: `How should I send this track?${name ? `\n${name}` : ""}\n${trackUrl}`,
-    footer: "Tap an option",
-    text:
-      `Send the audio: ${ui.cmd("spotdl", "audio", trackUrl)}\n` +
-      `Send as a file: ${ui.cmd("spotdl", "file", trackUrl)}`,
+    body: `${name ? `*${name}*\n` : ""}${trackUrl}\n\nTap Download to get the audio.`,
+    footer: "Download, or send it as a file",
+    text: `Download: ${ui.cmd("spotdl", "audio", trackUrl)}\nSend as file: ${ui.cmd("spotdl", "file", trackUrl)}`,
     buttons: [
-      { text: "Send audio", id: ui.cmd("spotdl", "audio", trackUrl) },
+      { text: "Download", id: ui.cmd("spotdl", "audio", trackUrl) },
       { text: "Send as file", id: ui.cmd("spotdl", "file", trackUrl) },
       { text: "Search instead", id: ui.cmd("spotdl", "search") },
     ],
@@ -589,8 +589,22 @@ Module(
     }
 
     const [actionRaw, ...words] = input.split(/\s+/);
-    const action = actionRaw.toLowerCase();
-    const value = words.join(" ").trim();
+
+    // ".spotdl <link>" on its own is the download route, so no verb is needed.
+    // Accepts https://open.spotify.com/track/ID, the same link with no scheme or
+    // with ?si= tracking, and the spotify:track:ID uri form.
+    const bareInput = input.trim();
+    const uriId = bareInput.match(/^spotify:track:([A-Za-z0-9]+)$/i)?.[1];
+    const looksLikeLink =
+      !/\s/.test(bareInput) && (/spotify\.com\//i.test(bareInput) || Boolean(uriId));
+    const bareTrackUrl = uriId
+      ? `https://open.spotify.com/track/${uriId}`
+      : looksLikeLink
+        ? trackUrlFrom(bareInput) || (isSpotifyTrackUrl(bareInput) ? bareInput : null)
+        : null;
+
+    const action = bareTrackUrl ? "download" : actionRaw.toLowerCase();
+    const value = bareTrackUrl || words.join(" ").trim();
 
     if (action === "link") return await sendPrompt(message, "link");
     if (action === "menu") return buttonsOn ? await sendMenuButtons(message) : await message.sendReply(HELP);
@@ -631,7 +645,7 @@ Module(
 
       // the bare link asks how to send it; the audio/file ids are the answer
       if (action === "download" && buttonsOn) {
-        return await sendTrackButtons(message, trackUrl, null);
+        return await sendDownloadButton(message, trackUrl, null);
       }
 
       track = { name: "Spotify track", artists: [], url: trackUrl };
