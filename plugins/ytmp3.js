@@ -165,6 +165,29 @@ async function fetchAudio(downloadUrl) {
   return buffer;
 }
 
+// bare .ytmp3 offers both routes the plugin supports as buttons
+async function sendMenuButtons(message) {
+  return await message.sendButtons({
+    header: "YouTube MP3",
+    body: "Search a song by name, or paste a YouTube link.",
+    footer: "One command, both jobs",
+    text: `Search by name: ${ui.cmd("ytmp3", "search")}\nDownload a link: ${ui.cmd("ytmp3", "link")}`,
+    buttons: [
+      { text: "Search by name", id: ui.cmd("ytmp3", "search") },
+      { text: "Download a link", id: ui.cmd("ytmp3", "link") },
+    ],
+  });
+}
+
+// the two prompt messages; a quick reply cannot collect text, so they hand back the shape
+async function sendPrompt(message, kind) {
+  await message.sendReply(
+    kind === "link"
+      ? `Send a link like this:\n${ui.cmd("ytmp3")} https://youtu.be/xxxxxxxxxxx\n\nOr ${ui.cmd("ytmp3", "search")} to search by name.`
+      : `Send the song name like this:\n${ui.cmd("ytmp3")} semenjana soegi bornean\n\nOr ${ui.cmd("ytmp3", "link")} to download a link.`
+  );
+}
+
 // tap targets are real commands, so a row press just re-enters this plugin
 async function sendResultList(message, query, searchYoutube) {
   const results = (await searchYoutube(query, 8)) || [];
@@ -194,6 +217,16 @@ async function sendResultList(message, query, searchYoutube) {
           id: ui.cmd("ytmp3", "audio", watchUrlOf(video)),
         })),
       },
+      {
+        title: "More",
+        rows: [
+          {
+            title: "Download from a link",
+            description: "paste a YouTube URL instead",
+            id: ui.cmd("ytmp3", "link"),
+          },
+        ],
+      },
     ],
   });
 }
@@ -207,6 +240,7 @@ async function sendLinkButtons(message, url) {
     buttons: [
       { text: "Send MP3", id: ui.cmd("ytmp3", "audio", url) },
       { text: "Send as file", id: ui.cmd("ytmp3", "file", url) },
+      { text: "Search instead", id: ui.cmd("ytmp3", "search") },
     ],
   });
 }
@@ -220,13 +254,20 @@ Module(
   async (message, match) => {
     const input = String(match?.[1] || "").trim();
     const prefix = helpPrefix();
+    const buttonsOn = ui.enabled();
 
+    // bare command: buttons for both routes, or the usage text when they are off
     if (!input) {
+      if (buttonsOn) return await sendMenuButtons(message);
       throw new UserError(
         `Usage: ${prefix}ytmp3 <song name or YouTube link>\n` +
           `Example: ${prefix}ytmp3 semenjana soegi bornean`
       );
     }
+
+    const verb = input.toLowerCase();
+    if (verb === "search" || verb === "menu") return await sendPrompt(message, "query");
+    if (verb === "link") return await sendPrompt(message, "link");
 
     const { searchYoutube, youtubeUrlFrom } = require("./utils/yt");
 
@@ -235,7 +276,6 @@ Module(
     const mode = tapped ? tapped[1].toLowerCase() : "audio";
     const target = tapped ? tapped[2].trim() : input;
     const directUrl = youtubeUrlFrom(target);
-    const buttonsOn = ui.enabled();
 
     // a search with buttons on offers the results instead of guessing
     if (!directUrl && buttonsOn) return await sendResultList(message, target, searchYoutube);
